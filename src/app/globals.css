@@ -1,0 +1,60 @@
+﻿@import "tailwindcss";
+
+@theme {
+  --color-background: #080808;
+  --color-foreground: #ffffff;
+  --color-primary: #0ea5e9;
+  --color-primary-foreground: #080808;
+  --color-card: #0f0f0f;
+  --color-border: #1a1a1a;
+}
+
+:root {
+  --nord-blue: #0ea5e9;
+  --nord-cyan: #06b6d4;
+  --nord-green: #10b981;
+  --nord-purple: #8b5cf6;
+  --nord-dark: #080808;
+}
+
+body {
+  background-color: var(--color-background);
+  color: var(--color-foreground);
+}
+
+/* Кастомные классы-компоненты */
+.nord-card {
+  background-color: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: 0.75rem;
+  box-shadow: 0 0 20px rgba(14, 165, 233, 0.3);
+}
+
+.aurora-text {
+  background: linear-gradient(135deg, #0ea5e9, #06b6d4, #8b5cf6, #10b981);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.industrial-bg {
+  background-image:
+    radial-gradient(circle at 20% 50%, rgba(14, 165, 233, 0.05) 0%, transparent 50%),
+    radial-gradient(circle at 80% 20%, rgba(139, 92, 246, 0.05) 0%, transparent 50%),
+    radial-gradient(circle at 50% 80%, rgba(16, 185, 129, 0.03) 0%, transparent 50%);
+}
+
+/* Стили скроллбара */
+::-webkit-scrollbar {
+  width: 4px;
+}
+::-webkit-scrollbar-track {
+  background: #080808;
+}
+::-webkit-scrollbar-thumb {
+  background: #1a1a1a;
+  border-radius: 2px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #0ea5e9;
+}
