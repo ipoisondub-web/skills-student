@@ -2,184 +2,184 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
-import { 
-  LineChart, Line, BarChart, Bar, 
-  XAxis, YAxis, CartesianGrid, Tooltip, 
-  Legend, ResponsiveContainer, PieChart, Pie, Cell 
+import {
+  LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
 } from "recharts";
 
 export default function AdminDashboard() {
-  const [stats, setStats] = useState({
+  const [stats, setStats] = useState<any>({
     usersByDay: [],
     queriesByDay: [],
     topQueries: [],
     funnelData: [],
-    summary: { totalUsers: 0, totalQueries: 0, totalSimulations: 0 }
   });
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    async function loadStats() {
-      try {
-        // Пользователи по дням
-        let usersByDay = [];
-        const { data: usersData } = await supabase.rpc('get_users_by_day');
-        if (usersData) usersByDay = usersData;
-
-        // Запросы по дням
-        let queriesByDay = [];
-        const { data: queriesData } = await supabase.rpc('get_queries_by_day');
-        if (queriesData) queriesByDay = queriesData;
-
-        // Топ вопросов
-        let topQueries = [];
-        const { data: topData } = await supabase.rpc('get_top_queries', { limit_count: 10 });
-        if (topData) topQueries = topData;
-
-        // Воронка
-        let funnelData = [];
-        const { data: funnelRes } = await supabase.rpc('get_funnel_steps');
-        if (funnelRes) funnelData = funnelRes;
-
-        // Сводка
-        const { count: totalUsers } = await supabase.from('users').select('*', { count: 'exact', head: true });
-        const { count: totalQueries } = await supabase.from('interactions').select('*', { count: 'exact', head: true }).eq('type', 'rag_query');
-        const { count: totalSimulations } = await supabase.from('interactions').select('*', { count: 'exact', head: true }).eq('type', 'voice_sim');
-
-        setStats({
-          usersByDay,
-          queriesByDay,
-          topQueries,
-          funnelData,
-          summary: { totalUsers: totalUsers || 0, totalQueries: totalQueries || 0, totalSimulations: totalSimulations || 0 }
+    async function fetchStats() {
+      // 1. Пользователи по дням
+      const { data: usersData } = await supabase
+        .from('users')
+        .select('created_at')
+        .order('created_at', { ascending: true });
+      
+      if (usersData) {
+        const map = new Map();
+        usersData.forEach(u => {
+          const date = u.created_at.split('T')[0];
+          map.set(date, (map.get(date) || 0) + 1);
         });
-      } catch (err) {
-        console.error('Error loading stats:', err);
-      } finally {
-        setLoading(false);
+        const usersByDay = Array.from(map.entries()).map(([date, count]) => ({ date, count }));
+        setStats(prev => ({ ...prev, usersByDay }));
       }
+
+      // 2. Запросы к RAG по дням
+      const { data: queriesData } = await supabase
+        .from('interactions')
+        .select('created_at')
+        .eq('type', 'rag_query')
+        .order('created_at', { ascending: true });
+      
+      if (queriesData) {
+        const map = new Map();
+        queriesData.forEach(q => {
+          const date = q.created_at.split('T')[0];
+          map.set(date, (map.get(date) || 0) + 1);
+        });
+        const queriesByDay = Array.from(map.entries()).map(([date, count]) => ({ date, count }));
+        setStats(prev => ({ ...prev, queriesByDay }));
+      }
+
+      // 3. Топ вопросов
+      const { data: topData } = await supabase
+        .from('interactions')
+        .select('user_response')
+        .eq('type', 'rag_query')
+        .not('user_response', 'is', null)
+        .limit(100);
+      
+      if (topData) {
+        const freq = new Map();
+        topData.forEach(item => {
+          const text = item.user_response.substring(0, 50);
+          freq.set(text, (freq.get(text) || 0) + 1);
+        });
+        const topQueries = Array.from(freq.entries())
+          .map(([user_response, count]) => ({ user_response, count }))
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 10);
+        setStats(prev => ({ ...prev, topQueries }));
+      }
+
+      // 4. Воронка – получаем все события и группируем вручную
+      const { data: eventsData } = await supabase
+        .from('funnel_events')
+        .select('event_step');
+      
+      if (eventsData) {
+        const freq = new Map();
+        eventsData.forEach(e => {
+          freq.set(e.event_step, (freq.get(e.event_step) || 0) + 1);
+        });
+        const funnelData = Array.from(freq.entries()).map(([event_step, count]) => ({ event_step, count }));
+        setStats(prev => ({ ...prev, funnelData }));
+      }
+
+      setLoading(false);
     }
-    loadStats();
+    fetchStats();
   }, []);
 
   if (loading) {
     return <div className="min-h-screen bg-black text-white flex items-center justify-center">Загрузка статистики...</div>;
   }
 
-  // Расчёт конверсии для воронки
-  const funnelSteps = ['landing_visit', 'onboarding_start', 'first_rag_query', 'first_sim_completed', 'relocation_info_requested', 'job_offer_interest'];
-  const funnelWithPercent = funnelSteps.map(step => {
-    const stepData = stats.funnelData.find(f => f.event_step === step);
-    const count = stepData?.count || 0;
-    const percent = stats.funnelData[0]?.count ? Math.round((count / stats.funnelData[0].count) * 100) : 0;
-    return { event_step: step, count, percent };
-  }).filter(s => s.count > 0);
-
-  const COLORS = ['#0ea5e9', '#06b6d4', '#10b981', '#8b5cf6', '#f59e0b', '#ef4444'];
+  // Порядок этапов воронки
+  const funnelOrder = ['landing_visit', 'onboarding_start', 'first_rag_query', 'first_sim_completed', 'relocation_info_requested', 'job_offer_interest'];
+  const sortedFunnel = funnelOrder
+    .map(step => stats.funnelData.find((f: any) => f.event_step === step))
+    .filter(Boolean);
 
   return (
-    <div className="min-h-screen bg-black text-white p-6">
-      <div className="max-w-7xl mx-auto">
-        <h1 className="text-3xl font-bold mb-8 text-center"> Админ-дашборд Nornickel Vibe</h1>
+    <div className="min-h-screen bg-black text-white p-8">
+      <h1 className="text-3xl font-bold mb-8">📊 Админ-дашборд Nornickel Vibe</h1>
+      
+      <div className="grid md:grid-cols-2 gap-8 mb-8">
+        <div className="bg-gray-900 p-4 rounded-xl">
+          <h2 className="text-xl font-semibold mb-4">👥 Новые пользователи по дням</h2>
+          <ResponsiveContainer width="100%" height={300}>
+            <LineChart data={stats.usersByDay}>
+              <CartesianGrid stroke="#333" />
+              <XAxis dataKey="date" stroke="#888" />
+              <YAxis stroke="#888" />
+              <Tooltip />
+              <Line type="monotone" dataKey="count" stroke="#0ea5e9" />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+        <div className="bg-gray-900 p-4 rounded-xl">
+          <h2 className="text-xl font-semibold mb-4">💬 Запросы к RAG по дням</h2>
+          <ResponsiveContainer width="100%" height={300}>
+            <BarChart data={stats.queriesByDay}>
+              <CartesianGrid stroke="#333" />
+              <XAxis dataKey="date" stroke="#888" />
+              <YAxis stroke="#888" />
+              <Tooltip />
+              <Bar dataKey="count" fill="#10b981" />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
 
-        {/* Карточки со сводкой */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-          <div className="bg-gray-900 p-6 rounded-xl border border-cyan-500/30">
-            <div className="text-cyan-400 text-2xl mb-2"></div>
-            <div className="text-3xl font-bold">{stats.summary.totalUsers}</div>
-            <div className="text-gray-400">Всего пользователей</div>
-          </div>
-          <div className="bg-gray-900 p-6 rounded-xl border border-cyan-500/30">
-            <div className="text-cyan-400 text-2xl mb-2"></div>
-            <div className="text-3xl font-bold">{stats.summary.totalQueries}</div>
-            <div className="text-gray-400">Запросов к RAG</div>
-          </div>
-          <div className="bg-gray-900 p-6 rounded-xl border border-cyan-500/30">
-            <div className="text-cyan-400 text-2xl mb-2"></div>
-            <div className="text-3xl font-bold">{stats.summary.totalSimulations}</div>
-            <div className="text-gray-400">Голосовых симуляций</div>
+      <div className="grid md:grid-cols-2 gap-8 mb-8">
+        <div className="bg-gray-900 p-4 rounded-xl">
+          <h2 className="text-xl font-semibold mb-4">🔥 Популярные вопросы</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead>
+                <tr className="border-b border-gray-700">
+                  <th className="py-2">Вопрос</th>
+                  <th className="py-2">Кол-во</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stats.topQueries.map((q: any, idx: number) => (
+                  <tr key={idx} className="border-b border-gray-800">
+                    <td className="py-2">{q.user_response}</td>
+                    <td className="py-2">{q.count}</td>
+                  </tr>
+                ))}
+                {stats.topQueries.length === 0 && (
+                  <tr><td colSpan={2} className="py-4 text-center text-gray-500">Нет данных</td></tr>
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
 
-        {/* График пользователей */}
-        {stats.usersByDay.length > 0 && (
-          <div className="bg-gray-900 p-6 rounded-xl mb-8">
-            <h2 className="text-xl font-semibold mb-4">Новые пользователи по дням</h2>
-            <ResponsiveContainer width="100%" height={300}>
-              <LineChart data={stats.usersByDay}>
-                <CartesianGrid stroke="#333" />
-                <XAxis dataKey="date" stroke="#888" />
-                <YAxis stroke="#888" />
-                <Tooltip contentStyle={{ backgroundColor: '#1f1f1f', border: 'none' }} />
-                <Line type="monotone" dataKey="count" stroke="#0ea5e9" strokeWidth={2} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        )}
-
-        {/* График запросов */}
-        {stats.queriesByDay.length > 0 && (
-          <div className="bg-gray-900 p-6 rounded-xl mb-8">
-            <h2 className="text-xl font-semibold mb-4">Запросы к RAG по дням</h2>
-            <ResponsiveContainer width="100%" height={300}>
-              <BarChart data={stats.queriesByDay}>
-                <CartesianGrid stroke="#333" />
-                <XAxis dataKey="date" stroke="#888" />
-                <YAxis stroke="#888" />
-                <Tooltip contentStyle={{ backgroundColor: '#1f1f1f', border: 'none' }} />
-                <Bar dataKey="count" fill="#10b981" />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        )}
-
-        {/* Топ вопросов */}
-        {stats.topQueries.length > 0 && (
-          <div className="bg-gray-900 p-6 rounded-xl mb-8">
-            <h2 className="text-xl font-semibold mb-4"> Самые частые вопросы</h2>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left">
-                <thead>
-                  <tr className="border-b border-gray-700">
-                    <th className="py-3">Вопрос</th>
-                    <th className="py-3">Количество</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {stats.topQueries.map((q, i) => (
-                    <tr key={i} className="border-b border-gray-800">
-                      <td className="py-2">{q.query_text?.substring(0, 60)}</td>
-                      <td className="py-2">{q.query_count}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {/* Воронка продаж */}
-        {funnelWithPercent.length > 0 && (
-          <div className="bg-gray-900 p-6 rounded-xl">
-            <h2 className="text-xl font-semibold mb-4"> Воронка конверсии</h2>
+        <div className="bg-gray-900 p-4 rounded-xl">
+          <h2 className="text-xl font-semibold mb-4">📈 Воронка конверсии</h2>
+          {sortedFunnel.length === 0 ? (
+            <p className="text-gray-400">Пока нет данных. Используйте приложение, чтобы собрать статистику.</p>
+          ) : (
             <div className="space-y-4">
-              {funnelWithPercent.map((step, idx) => (
-                <div key={step.event_step}>
-                  <div className="flex justify-between text-sm mb-1">
-                    <span>{step.event_step.replace(/_/g, ' ')}</span>
-                    <span>{step.count} ({step.percent}%)</span>
+              {sortedFunnel.map((step: any, idx: number) => {
+                const percent = idx === 0 ? 100 : Math.round((step.count / sortedFunnel[0].count) * 100);
+                return (
+                  <div key={step.event_step}>
+                    <div className="flex justify-between text-sm mb-1">
+                      <span className="capitalize">{step.event_step.replace(/_/g, ' ')}</span>
+                      <span>{step.count} ({percent}%)</span>
+                    </div>
+                    <div className="w-full bg-gray-700 rounded-full h-4">
+                      <div className="bg-cyan-500 h-4 rounded-full transition-all" style={{ width: `${percent}%` }}></div>
+                    </div>
                   </div>
-                  <div className="w-full bg-gray-700 rounded-full h-4">
-                    <div className="bg-cyan-500 h-4 rounded-full" style={{ width: `${step.percent}%` }}></div>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
-            <div className="mt-6 text-center text-gray-400 text-sm">
-               Коэффициент конверсии: от посещения лендинга до заявки на работу
-            </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );
